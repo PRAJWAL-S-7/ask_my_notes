@@ -1,0 +1,184 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ask My Notes — RAG Document Q&amp;A</title>
+    <link rel="stylesheet" href="{% static 'notes_qa/css/styles.css' %}">
+</head>
+<body>
+    <div class="app-shell">
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">N</div>
+                <div>
+                    <h1>Ask My Notes</h1>
+                    <p class="brand-subtitle">Private RAG Knowledge Base</p>
+                </div>
+            </div>
+
+            <section class="upload-section">
+                <label class="section-label" for="fileInput">Upload Documents</label>
+                <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Upload document">
+                    <input
+                        id="fileInput"
+                        type="file"
+                        accept=".txt,.md,.pdf,.docx"
+                        hidden
+                    >
+                    <p class="drop-title">Drop a file here or <span class="link-text">browse</span></p>
+                    <p class="drop-hint">Supports .txt, .md, .pdf, .docx (max {{ max_upload_mb }} MB)</p>
+                </div>
+                <div id="uploadStatus" class="status-banner hidden" role="alert"></div>
+            </section>
+
+            <section class="scope-section">
+                <label class="section-label" for="docScopeSelect">Search Scope</label>
+                <select id="docScopeSelect" class="scope-select">
+                    <option value="all">All Uploaded Notes</option>
+                    {% for doc in documents %}
+                        <option value="{{ doc.id }}">{{ doc.title }}</option>
+                    {% endfor %}
+                </select>
+            </section>
+
+            <section class="docs-section">
+                <div class="docs-header">
+                    <span class="section-label">Your Notes (<span id="docCount">{{ documents|length }}</span>)</span>
+                </div>
+                <ul id="documentList" class="doc-list">
+                    {% for doc in documents %}
+                        <li class="doc-item" data-doc-id="{{ doc.id }}">
+                            <div class="doc-meta">
+                                <span class="doc-title" title="{{ doc.title }}">{{ doc.title }}</span>
+                                <span class="doc-sub">{{ doc.file_type|upper }} &middot; {{ doc.word_count }} words &middot; {{ doc.chunk_count }} chunks</span>
+                            </div>
+                            <button
+                                type="button"
+                                class="btn-icon delete-doc-btn"
+                                data-doc-id="{{ doc.id }}"
+                                title="Delete document"
+                                aria-label="Delete {{ doc.title }}"
+                            >&times;</button>
+                        </li>
+                    {% empty %}
+                        <li id="emptyDocsNotice" class="empty-docs">
+                            No notes uploaded yet. Add a file above to build your private knowledge base.
+                        </li>
+                    {% endfor %}
+                </ul>
+            </section>
+
+            <footer class="sidebar-footer">
+                <div class="provider-pill">
+                    <span class="dot {% if is_llm_configured %}dot-ok{% else %}dot-warn{% endif %}"></span>
+                    <span>
+                        LLM: <strong>{{ llm_provider }}</strong> ({{ llm_model }})
+                    </span>
+                </div>
+                {% if not is_llm_configured %}
+                    <p class="config-note">
+                        Set <code>LLM_API_KEY</code> in <code>.env</code> or use
+                        <code>LLM_PROVIDER=local_extractive</code> for offline mode.
+                    </p>
+                {% endif %}
+            </footer>
+        </aside>
+
+        <main class="chat-panel">
+            <header class="chat-header">
+                <div>
+                    <h2>Document Q&amp;A Assistant</h2>
+                    <p class="chat-subtitle">
+                        Answers are grounded strictly in the retrieved excerpts from your uploaded notes.
+                    </p>
+                </div>
+                <button id="clearChatBtn" type="button" class="btn-secondary">Clear Chat</button>
+            </header>
+
+            <div id="chatMessages" class="chat-messages" aria-live="polite">
+                {% if not chat_messages %}
+                    <div id="welcomeState" class="welcome-state">
+                        <h3>Ask anything about your uploaded notes</h3>
+                        <p>
+                            Upload lecture notes, project docs, resumes, or PDFs on the left.
+                            The RAG pipeline retrieves only the most relevant chunks and grounds
+                            every answer in your text.
+                        </p>
+                        <div class="starter-chips">
+                            <button type="button" class="chip" data-prompt="Summarize the key points in my uploaded notes.">
+                                Summarize key points
+                            </button>
+                            <button type="button" class="chip" data-prompt="What deadlines, action items, or requirements are mentioned?">
+                                Find action items &amp; deadlines
+                            </button>
+                            <button type="button" class="chip" data-prompt="What does the document say about architecture or methodology?">
+                                Explain architecture / methodology
+                            </button>
+                        </div>
+                    </div>
+                {% else %}
+                    {% for msg in chat_messages %}
+                        <article class="message message-{{ msg.role }}">
+                            <div class="message-meta">
+                                <span class="message-author">
+                                    {% if msg.role == "user" %}You{% else %}Ask My Notes{% endif %}
+                                </span>
+                                {% if msg.role == "assistant" and msg.status != "answered" %}
+                                    <span class="status-tag status-{{ msg.status }}">
+                                        {% if msg.status == "empty_retrieval" %}No Matching Chunks
+                                        {% elif msg.status == "unanswerable" %}Not In Notes
+                                        {% elif msg.status == "no_documents" %}No Documents
+                                        {% elif msg.status == "llm_error" %}LLM Notice
+                                        {% else %}{{ msg.status }}{% endif %}
+                                    </span>
+                                {% endif %}
+                                <span class="message-time">{{ msg.created_at|date:"H:i" }}</span>
+                            </div>
+                            <div class="message-body">{{ msg.content|linebreaksbr }}</div>
+                            {% if msg.role == "assistant" and msg.sources_json %}
+                                <details class="sources-drawer">
+                                    <summary>Retrieved Sources ({{ msg.sources_json|length }} chunks)</summary>
+                                    <ul class="sources-list">
+                                        {% for src in msg.sources_json %}
+                                            <li class="source-card">
+                                                <div class="source-head">
+                                                    <strong>[Source {{ src.source_number }}] {{ src.document_title }}</strong>
+                                                    <span>{{ src.section_label }} &middot; Score {{ src.score }}</span>
+                                                </div>
+                                                <p class="source-excerpt">{{ src.excerpt }}</p>
+                                            </li>
+                                        {% endfor %}
+                                    </ul>
+                                </details>
+                            {% endif %}
+                        </article>
+                    {% endfor %}
+                {% endif %}
+            </div>
+
+            <form id="chatForm" class="chat-input-bar">
+                {% csrf_token %}
+                <textarea
+                    id="questionInput"
+                    rows="2"
+                    placeholder="Ask a plain-English question about your notes... (Enter to send, Shift+Enter for new line)"
+                    required
+                ></textarea>
+                <button id="sendBtn" type="submit" class="btn-primary">Ask</button>
+            </form>
+        </main>
+    </div>
+
+    <script>
+        window.ASK_MY_NOTES_CONFIG = {
+            uploadUrl: "{% url 'notes_qa:upload_document' %}",
+            askUrl: "{% url 'notes_qa:ask_question' %}",
+            clearUrl: "{% url 'notes_qa:clear_chat' %}",
+            deleteUrlTemplate: "{% url 'notes_qa:delete_document' 0 %}"
+        };
+    </script>
+    <script src="{% static 'notes_qa/js/app.js' %}"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+# Ask My Notes
+
+A full-stack Django web app where you can upload your own documents (`.txt`, `.md`, `.pdf`, `.docx`) into a private knowledge base and ask questions about them in plain English.
+
+## How it works
+
+1. **Upload & Extract**: Uploaded files are validated and parsed into text sections (page by page for PDFs, paragraphs/tables for DOCX, plain text for TXT/MD).
+2. **Chunking**: Each document is split into overlapping word windows so context isn't lost across boundaries.
+3. **Retrieval**: Questions are matched against your stored chunks using a TF-IDF cosine + Okapi BM25 hybrid scorer, picking only the top relevant excerpts.
+4. **Grounded LLM Answer**: Only those retrieved chunks are sent to the configured LLM API over REST/JSON, with system instructions to stick strictly to the provided notes and cite sources.
+5. **Edge-case handling**: Unsupported or empty files, empty retrieval results, API errors, and unanswerable questions (`NOT_IN_NOTES`) all return clear messages instead of guessing or failing.
+
+## Running locally
+
+```powershell
+# 1. Create your local config from the example
+copy .env.example .env
+
+# 2. Edit .env and set your LLM_PROVIDER and LLM_API_KEY
+#    (or set LLM_PROVIDER=local_extractive to test offline without a key)
+
+# 3. Run migrations and tests
+.\venv\Scripts\python.exe manage.py migrate
+.\venv\Scripts\python.exe manage.py test
+
+# 4. Start the development server
+.\venv\Scripts\python.exe manage.py runserver
+```
+
+Open `http://127.0.0.1:8000/` in your browser.
+
+For a file-by-file breakdown of the codebase, see [PROJECT_EXPLANATION.txt](PROJECT_EXPLANATION.txt).
