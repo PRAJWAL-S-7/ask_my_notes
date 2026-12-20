@@ -29,4 +29,16 @@ copy .env.example .env
 
 Open `http://127.0.0.1:8000/` in your browser.
 
+## Deploying on Vercel
+
+This repo includes [vercel.json](vercel.json) and Vercel-ready settings (`WhiteNoise`, `app` in `ask_my_notes/wsgi.py`, `/tmp` media fallback, and `DATABASE_URL` support):
+
+1. Push this repo to GitHub and import it on [vercel.com](https://vercel.com).
+2. Add these **Environment Variables** in your Vercel project settings:
+   - `DJANGO_SECRET_KEY` = *(any long random string)*
+   - `DJANGO_DEBUG` = `False`
+   - `LLM_PROVIDER` = `local_extractive` *(or `gemini` / `openai` with `LLM_API_KEY`)*
+   - `DATABASE_URL` = *(recommended: free PostgreSQL URL from Neon/Supabase so uploaded chunks & sessions persist across serverless instances; without it, Vercel uses ephemeral `/tmp/db.sqlite3`)*
+3. Click **Deploy**.
+
 For a file-by-file breakdown of the codebase, see [PROJECT_EXPLANATION.txt](PROJECT_EXPLANATION.txt).

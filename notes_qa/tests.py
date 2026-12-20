@@ -295,6 +295,12 @@ class EndToEndRAGWorkflowTests(TestCase):
         self.assertEqual(res_err.json()["assistant_message"]["status"], "llm_error")
         self.assertIn("503", res_err.json()["assistant_message"]["content"])
 
+    @override_settings(DEBUG=False)
+    def test_static_css_served_when_debug_false(self):
+        response = self.client.get("/static/notes_qa/css/styles.css")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, ".app-shell")
+
     @override_settings(LLM_PROVIDER="local_extractive")
     def test_local_extractive_fallback_works_offline(self):
         upload = SimpleUploadedFile(
