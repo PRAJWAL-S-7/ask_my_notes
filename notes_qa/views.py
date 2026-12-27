@@ -167,6 +167,7 @@ def ask_question_view(request):
         question=question,
         conversation=conversation,
         document_id=document_id,
+        current_user_message_id=user_msg.id,
     )
 
     assistant_msg = ChatMessage.objects.create(

@@ -56,12 +56,13 @@ def _call_openai_compatible(
     try:
         resp = requests.post(endpoint, headers=headers, json=payload, timeout=timeout)
     except requests.RequestException as exc:
-        raise LLMClientError(f"Could not reach {provider_name} API: {exc}") from exc
+        raise LLMClientError(
+            f"Could not reach {provider_name} API. Please check your network connection and settings."
+        ) from exc
 
     if resp.status_code >= 400:
-        detail = resp.text[:300]
         raise LLMClientError(
-            f"{provider_name} API returned HTTP {resp.status_code}: {detail}"
+            f"{provider_name} API request failed with HTTP {resp.status_code}."
         )
 
     try:
@@ -93,7 +94,7 @@ def _call_gemini(
 
     endpoint = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent?key={api_key}"
+        f"{model}:generateContent"
     )
     payload: dict = {
         "contents": contents,
@@ -108,16 +109,21 @@ def _call_gemini(
     try:
         resp = requests.post(
             endpoint,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
             json=payload,
             timeout=timeout,
         )
     except requests.RequestException as exc:
-        raise LLMClientError(f"Could not reach Gemini API: {exc}") from exc
+        raise LLMClientError(
+            "Could not reach Gemini API. Please check your network connection and try again."
+        ) from exc
 
     if resp.status_code >= 400:
         raise LLMClientError(
-            f"Gemini API returned HTTP {resp.status_code}: {resp.text[:300]}"
+            f"Gemini API request failed with HTTP {resp.status_code}."
         )
 
     try:
@@ -153,10 +159,12 @@ def _call_ollama(
             timeout=timeout,
         )
     except requests.RequestException as exc:
-        raise LLMClientError(f"Could not reach Ollama at {endpoint}: {exc}") from exc
+        raise LLMClientError(
+            "Could not reach Ollama. Please verify that the local Ollama server is running."
+        ) from exc
 
     if resp.status_code >= 400:
-        raise LLMClientError(f"Ollama returned HTTP {resp.status_code}: {resp.text[:300]}")
+        raise LLMClientError(f"Ollama request failed with HTTP {resp.status_code}.")
 
     try:
         data = resp.json()
@@ -251,7 +259,7 @@ def generate_grounded_answer(
         return _call_gemini(
             messages=messages,
             api_key=key,
-            model=model or "gemini-2.0-flash",
+            model=model or "gemini-3.8-flash",
             timeout=timeout,
             max_tokens=max_tokens,
             temperature=temperature,

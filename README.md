@@ -41,4 +41,10 @@ This repo includes [vercel.json](vercel.json) and Vercel-ready settings (`WhiteN
    - `DATABASE_URL` = *(recommended: free PostgreSQL URL from Neon/Supabase so uploaded chunks & sessions persist across serverless instances; without it, Vercel uses ephemeral `/tmp/db.sqlite3`)*
 3. Click **Deploy**.
 
-For a file-by-file breakdown of the codebase, see [PROJECT_EXPLANATION.txt](PROJECT_EXPLANATION.txt).
+## Project structure
+
+- `ask_my_notes/` — Django settings, URL routing, and Vercel-ready WSGI entrypoint (`app`)
+- `notes_qa/models.py` — Session-scoped `Document`, `DocumentChunk`, `Conversation`, and `ChatMessage` models
+- `notes_qa/services/` — Modular RAG pipeline (`extractor.py`, `chunker.py`, `retriever.py`, `prompt_builder.py`, `llm_client.py`, `rag_pipeline.py`)
+- `notes_qa/views.py` & `notes_qa/templates/` — Conversational Q&A UI and JSON endpoints
+- `notes_qa/tests.py` — Unit and end-to-end integration tests

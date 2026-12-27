@@ -121,9 +121,15 @@ MEDIA_ROOT = Path("/tmp/media") if IS_VERCEL else (BASE_DIR / "media")
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # LLM & RAG pipeline tuning (override via .env)
+_DEFAULT_MODELS = {
+    "openai": "gpt-4o-mini",
+    "gemini": "gemini-3.8-flash",
+    "ollama": "llama3.2",
+    "local_extractive": "extractive-v1",
+}
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openai").strip().lower()
 LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
-LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini").strip()
+LLM_MODEL = os.getenv("LLM_MODEL", "").strip() or _DEFAULT_MODELS.get(LLM_PROVIDER, "gpt-4o-mini")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "").strip()
 LLM_TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "600"))
@@ -132,6 +138,6 @@ LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.1"))
 RAG_CHUNK_SIZE_WORDS = int(os.getenv("RAG_CHUNK_SIZE_WORDS", "220"))
 RAG_CHUNK_OVERLAP_WORDS = int(os.getenv("RAG_CHUNK_OVERLAP_WORDS", "45"))
 RAG_TOP_K = int(os.getenv("RAG_TOP_K", "4"))
-RAG_MIN_RELEVANCE_SCORE = float(os.getenv("RAG_MIN_RELEVANCE_SCORE", "0.08"))
+RAG_MIN_RELEVANCE_SCORE = float(os.getenv("RAG_MIN_RELEVANCE_SCORE", "0.18"))
 RAG_MAX_CONTEXT_WORDS = int(os.getenv("RAG_MAX_CONTEXT_WORDS", "1000"))
 MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "4" if IS_VERCEL else "10"))

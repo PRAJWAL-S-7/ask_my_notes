@@ -105,9 +105,9 @@ def retrieve_relevant_chunks(
     query: str,
     chunks,
     top_k: int = 4,
-    min_score: float = 0.08,
+    min_score: float = 0.18,
 ) -> list[RetrievedChunk]:
-    """Rank chunks with TF-IDF cosine + BM25 and drop anything below min_score."""
+    """Rank chunks with TF-IDF cosine + bounded BM25 and drop anything below min_score."""
     chunk_list = list(chunks)
     if not chunk_list or not query.strip():
         return []
@@ -133,7 +133,14 @@ def retrieve_relevant_chunks(
         _bm25_score(query_tokens, doc_tokens, idf, avg_doc_len)
         for doc_tokens in doc_token_lists
     ]
-    max_bm25 = max(raw_bm25_scores) if raw_bm25_scores else 0.0
+
+    # Normalize against an ideal multi-term match instead of max(raw_bm25_scores),
+    # otherwise the top chunk always gets norm_bm25=1.0 even on a weak 1-word match.
+    tf_ideal = 1.5
+    ideal_bm25 = sum(
+        idf.get(term, 1.0) * (tf_ideal * (1.5 + 1.0)) / (tf_ideal + 1.5)
+        for term in unique_query_terms
+    )
 
     scored: list[RetrievedChunk] = []
     normalized_query = " ".join(re.findall(r"[a-z0-9]+", query.lower()))
@@ -145,7 +152,7 @@ def retrieve_relevant_chunks(
             continue
 
         cosine = _cosine_tfidf(query_tokens, doc_tokens, idf)
-        norm_bm25 = (bm25_val / max_bm25) if max_bm25 > 0 else 0.0
+        norm_bm25 = min(1.0, bm25_val / ideal_bm25) if ideal_bm25 > 0 else 0.0
         coverage = overlap_count / len(unique_query_terms)
 
         # Bonus when multiple consecutive query words appear verbatim
@@ -156,6 +163,8 @@ def retrieve_relevant_chunks(
                 phrase_bonus = 0.15
 
         combined_score = min(1.0, (0.45 * cosine) + (0.35 * norm_bm25) + (0.20 * coverage) + phrase_bonus)
+        if len(unique_query_terms) >= 2 and overlap_count == 1:
+            combined_score *= 0.85
 
         if combined_score >= min_score:
             scored.append(

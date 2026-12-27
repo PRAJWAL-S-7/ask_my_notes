@@ -79,6 +79,7 @@ def answer_question(
     question: str,
     conversation: Conversation,
     document_id: int | None = None,
+    current_user_message_id: int | None = None,
 ) -> RAGResult:
     cleaned_question = (question or "").strip()
     if not cleaned_question:
@@ -105,7 +106,7 @@ def answer_question(
         )
 
     top_k = getattr(settings, "RAG_TOP_K", 4)
-    min_score = getattr(settings, "RAG_MIN_RELEVANCE_SCORE", 0.08)
+    min_score = getattr(settings, "RAG_MIN_RELEVANCE_SCORE", 0.18)
     max_context_words = getattr(settings, "RAG_MAX_CONTEXT_WORDS", 1000)
 
     retrieved = retrieve_relevant_chunks(
@@ -126,15 +127,25 @@ def answer_question(
             sources=[],
         )
 
-    recent_messages = list(
-        conversation.messages.order_by("-created_at", "-id")[:6]
-    )
+    msg_qs = conversation.messages.all()
+    if current_user_message_id is not None:
+        msg_qs = msg_qs.exclude(id=current_user_message_id)
+    recent_messages = list(msg_qs.order_by("-created_at", "-id")[:8])
     recent_messages.reverse()
-    history = [
-        {"role": msg.role, "content": msg.content}
-        for msg in recent_messages
-        if msg.status == "answered"
-    ]
+
+    # Keep complete (user question -> answered assistant reply) turns for follow-up context
+    history: list[dict[str, str]] = []
+    pending_user: dict[str, str] | None = None
+    for msg in recent_messages:
+        if msg.role == ChatMessage.ROLE_USER and msg.status == "asked":
+            pending_user = {"role": "user", "content": msg.content}
+        elif msg.role == ChatMessage.ROLE_ASSISTANT and msg.status == "answered":
+            if pending_user is not None:
+                history.append(pending_user)
+                pending_user = None
+            history.append({"role": "assistant", "content": msg.content})
+        else:
+            pending_user = None
 
     messages, used_chunks = build_grounded_messages(
         question=cleaned_question,

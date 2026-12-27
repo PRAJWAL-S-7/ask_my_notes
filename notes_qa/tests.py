@@ -5,6 +5,7 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import requests
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -60,6 +61,36 @@ class ChunkerAndRetrieverTests(TestCase):
 
         empty_hits = retrieve_relevant_chunks("quantum entanglement astrophysics", chunks, top_k=2)
         self.assertEqual(empty_hits, [])
+
+    def test_single_shared_word_in_unrelated_chunk_is_filtered_out(self):
+        fake_doc = SimpleNamespace(id=1, title="baking.txt")
+        long_unrelated = (
+            "Sourdough baking begins with mixing flour and filtered water in a large bowl "
+            "before autolyse rests on the counter. Folding dough gently builds gluten strength "
+            "while bulk fermentation develops flavor over time inside a warm kitchen. Shaping "
+            "boules carefully preserves gas bubbles prior to cold proofing overnight inside "
+            "banneton baskets dusted with rice flour. Preheating a Dutch oven ensures crisp "
+            "crusts and open crumb structure once loaves bake under steam during early oven spring."
+        )
+        chunks = [
+            SimpleNamespace(
+                id=1,
+                document_id=1,
+                document=fake_doc,
+                section_label="Section 1",
+                chunk_index=0,
+                content=long_unrelated,
+                word_count=len(long_unrelated.split()),
+            )
+        ]
+
+        hits = retrieve_relevant_chunks(
+            "What is the refund policy deadline time limit?",
+            chunks,
+            top_k=4,
+            min_score=0.18,
+        )
+        self.assertEqual(hits, [])
 
     def test_prompt_builder_respects_context_budget_and_grounding_parser(self):
         fake_doc = SimpleNamespace(id=1, title="notes.txt")
@@ -255,9 +286,9 @@ class EndToEndRAGWorkflowTests(TestCase):
         self.assertEqual(del_resp.status_code, 200)
         self.assertEqual(Document.objects.count(), 0)
 
-    @override_settings(LLM_PROVIDER="gemini", LLM_API_KEY="test-gemini-key", LLM_MODEL="gemini-2.0-flash")
+    @override_settings(LLM_PROVIDER="gemini", LLM_API_KEY="secret-gemini-test-key", LLM_MODEL="gemini-3.8-flash")
     @patch("notes_qa.services.llm_client.requests.post")
-    def test_gemini_rest_json_and_http_error_handling(self, mock_post):
+    def test_gemini_header_auth_error_sanitization_and_http_error(self, mock_post):
         upload = SimpleUploadedFile(
             "handbook.md",
             b"# Vacation Policy\nEmployees receive 20 days of paid time off annually.\n",
@@ -281,6 +312,29 @@ class EndToEndRAGWorkflowTests(TestCase):
         self.assertEqual(res.json()["assistant_message"]["status"], "answered")
         self.assertIn("20 days", res.json()["assistant_message"]["content"])
 
+        # API key must travel in x-goog-api-key header, never in the URL
+        called_url = mock_post.call_args.args[0]
+        called_headers = mock_post.call_args.kwargs["headers"]
+        self.assertNotIn("secret-gemini-test-key", called_url)
+        self.assertNotIn("key=", called_url)
+        self.assertEqual(called_headers.get("x-goog-api-key"), "secret-gemini-test-key")
+
+        # Connection exceptions must not leak keys or raw URLs to users
+        mock_post.side_effect = requests.ConnectionError(
+            "Failed to connect to https://generativelanguage.googleapis.com?key=secret-gemini-test-key"
+        )
+        res_conn = self.client.post(
+            reverse("notes_qa:ask_question"),
+            data=json.dumps({"question": "What is the vacation policy?"}),
+            content_type="application/json",
+        )
+        self.assertEqual(res_conn.status_code, 200)
+        conn_msg = res_conn.json()["assistant_message"]
+        self.assertEqual(conn_msg["status"], "llm_error")
+        self.assertNotIn("secret-gemini-test-key", conn_msg["content"])
+        self.assertNotIn("generativelanguage.googleapis.com", conn_msg["content"])
+
+        mock_post.side_effect = None
         err_resp = MagicMock()
         err_resp.status_code = 503
         err_resp.text = "Service unavailable"
@@ -294,6 +348,46 @@ class EndToEndRAGWorkflowTests(TestCase):
         self.assertEqual(res_err.status_code, 200)
         self.assertEqual(res_err.json()["assistant_message"]["status"], "llm_error")
         self.assertIn("503", res_err.json()["assistant_message"]["content"])
+
+    @override_settings(LLM_PROVIDER="openai", LLM_API_KEY="test-key", LLM_MODEL="gpt-4o-mini")
+    @patch("notes_qa.services.llm_client.requests.post")
+    def test_followup_history_includes_prior_user_and_assistant_turns(self, mock_post):
+        upload = SimpleUploadedFile(
+            "ops.txt",
+            b"Nightly database backups run at 02:00 UTC using AES-256 encrypted snapshots.",
+            content_type="text/plain",
+        )
+        self.client.post(reverse("notes_qa:upload_document"), {"file": upload})
+
+        first_resp = MagicMock()
+        first_resp.status_code = 200
+        first_resp.json.return_value = {
+            "choices": [{"message": {"content": "Backups run nightly at 02:00 UTC. [Source 1]"}}]
+        }
+        second_resp = MagicMock()
+        second_resp.status_code = 200
+        second_resp.json.return_value = {
+            "choices": [{"message": {"content": "Yes, they use AES-256 encrypted snapshots. [Source 1]"}}]
+        }
+        mock_post.side_effect = [first_resp, second_resp]
+
+        self.client.post(
+            reverse("notes_qa:ask_question"),
+            data=json.dumps({"question": "When do database backups run?"}),
+            content_type="application/json",
+        )
+        self.client.post(
+            reverse("notes_qa:ask_question"),
+            data=json.dumps({"question": "Are those backups encrypted?"}),
+            content_type="application/json",
+        )
+
+        sent_messages = mock_post.call_args.kwargs["json"]["messages"]
+        roles_and_contents = [(m["role"], m["content"]) for m in sent_messages]
+        self.assertIn(("user", "When do database backups run?"), roles_and_contents)
+        self.assertIn(("assistant", "Backups run nightly at 02:00 UTC. [Source 1]"), roles_and_contents)
+        self.assertEqual(sent_messages[-1]["role"], "user")
+        self.assertIn("Are those backups encrypted?", sent_messages[-1]["content"])
 
     @override_settings(DEBUG=False)
     def test_static_css_served_when_debug_false(self):
